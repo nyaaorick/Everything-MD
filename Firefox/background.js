@@ -16,19 +16,15 @@ browserAPI.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         return;
       }
 
-      // Convert to UTF-8 Blob format and create local temporary download link
-      const blob = new Blob([mdText], { type: "text/markdown;charset=utf-8" });
-      const blobUrl = URL.createObjectURL(blob);
+      // 延续 Blob 的 UTF-8 转换行为，把孤立代理码元替换为 U+FFFD。
+      const text = mdText.replace(/[\uD800-\uDFFF]/gu, "\uFFFD");
+      const url = `data:text/markdown;charset=utf-8,${encodeURIComponent(text)}`;
 
-      // Call browser's underlying download API
       await browserAPI.downloads.download({
-        url: blobUrl,
+        url,
         filename: `Gemini_Export_${Date.now()}.md`,
         saveAs: true,
       });
-
-      // Revoke temporary Blob URL after 60 seconds to release browser memory
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
 
       sendResponse({ ok: true });
     } catch (e) {
