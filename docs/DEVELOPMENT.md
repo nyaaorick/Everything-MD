@@ -42,7 +42,7 @@ Module interfaces, working principles, and project context for contributors.
 可通过返回的 `Storage.db` 写入测试数据，再调用 `Storage.init()`。内存替身只实现测试用到的 Dexie 操作，
 `transaction()` 执行回调，事务回滚和并发由浏览器中的 Dexie 负责。
 
-在仓库根目录运行 `node --test test/`，入口会载入 `test/` 下的 `*.test.js`。
+在仓库根目录运行 `node --test`，由 Node.js 默认发现 `test/` 下的测试。
 
 ### FolderTree
 - `init(onSelectDoc)`
