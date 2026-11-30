@@ -55,6 +55,36 @@ test('代码、转义美元符和价格保留为字面文本', () => {
   assert.doesNotMatch(html, /class="katex/);
 });
 
+test('跨行行内代码中的块级公式定界符按字面显示', () => {
+  for (const source of ['`a\n$$x$$\nb`', '> `a\n> $$x$$\n> b`', '- `a\n  $$x$$\n  b`']) {
+    const html = MarkdownEngine.render(source);
+
+    assert.match(html, /<code>a \$\$x\$\$ b<\/code>/);
+    assert.doesNotMatch(html, /class="katex/);
+  }
+
+  const html = MarkdownEngine.render('`a\n$$x$$\nb`\n$$y$$');
+  assert.match(html, /<code>a \$\$x\$\$ b<\/code><\/p>\n<div><span data-line="4" class="sync-marker"><\/span><span class="katex-display">/);
+});
+
+test('多行公式的定界符可以与公式正文同行', () => {
+  for (const [math, nextLine] of [['$$x +\ny$$', 4], ['$$x +\ny\n$$', 5], ['$$\nx +\ny$$', 5]]) {
+    const html = MarkdownEngine.render(`上一段。\n${math}\n下一段。`);
+
+    assert.match(html, /<div><span data-line="2" class="sync-marker"><\/span><span class="katex-display">/);
+    assert.match(html, /<annotation encoding="application\/x-tex">x \+\ny<\/annotation>/);
+    assert.ok(html.includes(`<p><span data-line="${nextLine}" class="sync-marker"></span>下一段。</p>`));
+  }
+});
+
+test('行内公式的 KaTeX \\verb 可以包含反引号', () => {
+  const html = MarkdownEngine.render('$\\verb|a`b|$\n$$y$$\n`$x$`');
+
+  assert.match(html, /<span class="katex">.*<annotation encoding="application\/x-tex">\\verb\|a`b\|<\/annotation>/);
+  assert.match(html, /<div><span data-line="2" class="sync-marker"><\/span><span class="katex-display">/);
+  assert.match(html, /<p><span data-line="3" class="sync-marker"><\/span><code>\$x\$<\/code><\/p>/);
+});
+
 test('公式和价格可以出现在同一行，GFM 表格和任务列表仍可渲染', () => {
   const html = MarkdownEngine.render([
     'costs $5 and $10, formula $2+2$.',
