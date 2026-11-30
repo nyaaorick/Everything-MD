@@ -75,3 +75,29 @@ test('公式和价格可以出现在同一行，GFM 表格和任务列表仍可�
   assert.match(html, /<em><span class="katex">.*<annotation encoding="application\/x-tex">a\*b<\/annotation>.*<\/em>/);
   assert.match(html, /<img src="assets\/plot.png" alt="图示 \$x\$">/);
 });
+
+test('未闭合的块级公式起始符不会跨入代码围栏', () => {
+  for (const fence of ['```', '~~~']) {
+    const html = MarkdownEngine.render(['$$', '', `${fence}text`, '$$', 'x', '$$', fence].join('\n'));
+
+    assert.match(html, /<\/span>\$\$<\/p>/);
+    assert.match(html, /<pre><code class="language-text">\$\$\nx\n\$\$\n<\/code><\/pre>/);
+    assert.doesNotMatch(html, /class="katex/);
+  }
+});
+
+test('加粗的价格与紧随其后的括号内公式分别渲染', () => {
+  const html = MarkdownEngine.render('It **costs $5** ($x$).');
+
+  assert.match(html, /It <strong>costs \$5<\/strong> \(<span class="katex">.*<\/span>\)\.<\/p>/);
+  assert.deepEqual([...html.matchAll(/<annotation encoding="application\/x-tex">(.*?)<\/annotation>/g)]
+    .map(match => match[1]), ['x']);
+});
+
+test('紧接 GFM 表格的块级公式保留公式和后续段落的源行号', () => {
+  const html = MarkdownEngine.render(['| a |', '| --- |', '| b |', '$$', 'x', '$$', 'next'].join('\n'));
+
+  assert.match(html, /<tbody><tr>\n<td>b<\/td>\n<\/tr>\n<\/tbody><\/table>\n<div><span data-line="4" class="sync-marker"><\/span><span class="katex-display">/);
+  assert.match(html, /<annotation encoding="application\/x-tex">x<\/annotation>/);
+  assert.match(html, /<p><span data-line="7" class="sync-marker"><\/span>next<\/p>/);
+});

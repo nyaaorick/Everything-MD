@@ -36,7 +36,8 @@ Module interfaces, working principles, and project context for contributors.
 
 `MarkdownEngine.render(text)` 将 Markdown 字符串转为支持 GFM 的 HTML。marked 的行内和块级词法扩展将
 `$…$` 和 `$$…$$` 交给 KaTeX。行内定界符须紧贴公式，结束符后不能紧跟数字。块级公式可以单独占一行，
-也可以用各占一行的 `$$` 包围多行公式。代码和转义的美元符按 Markdown 规则处理。
+也可以用各占一行的 `$$` 包围多行公式。两种块级写法都可以紧接 GFM 表格。
+代码和转义的美元符按 Markdown 规则处理，未闭合的多行公式起始符遇到围栏时按字面显示。
 
 引擎根据原始 token 的换行数生成 `data-line`，供预览定位。Manager 负责更新 DOM、应用高亮和加载图片。
 `test/markdown-engine.test.js` 通过同一入口使用扩展内的 marked 和 KaTeX，在仓库根目录运行 `node --test`。
