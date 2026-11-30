@@ -38,11 +38,22 @@ features. Note it for the changelog in `docs/STORE_LISTING.md` → "What's new".
 Leave these alone — changing them orphans installs / data:
 `browser_specific_settings.gecko.id`, the `EverythingMD_DB` Dexie name.
 
-## 3. Lint & build
+## 3. 检查并打包
+
+在仓库根目录运行 `./build.sh`。
 
 ```bash
-./build.sh          # web-ext lint (must be 0/0/0) + web-ext build -> Firefox/web-ext-artifacts/
+./build.sh
 ```
+
+脚本先用 `web-ext lint` 检查 `Firefox/`，再运行 `node tools/build-packages.mjs`，从 `Firefox/` 生成 Firefox 和 Chrome 的扩展目录与 ZIP。发布前确认 lint 的错误、提示和警告均为 0。
+
+ZIP 文件名中的版本号取自 `Firefox/manifest.json`。以下是 `1.5` 的产物路径。
+
+| 浏览器 | 可直接加载的目录 | ZIP 文件 |
+|---|---|---|
+| Firefox | `dist/firefox/` | `Firefox/web-ext-artifacts/everything_markdown-1.5.zip` |
+| Chrome | `dist/chrome/` | `dist/everything_markdown-chrome-1.5.zip` |
 
 ## 4. Regenerate art (only if the icon/banner changed)
 
