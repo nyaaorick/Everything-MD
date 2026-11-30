@@ -29,8 +29,13 @@ Module interfaces, working principles, and project context for contributors.
 
 ## 模块接口
 
-管理器按 `lib/dexie.min.js`、`storage.js`、`app.js` 的顺序载入脚本。
-`Storage` 定义在 `Firefox/storage.js`，以下其余模块定义在 `Firefox/app.js`。
+`manager.html` 先载入本地库，再载入 `storage.js` 和 `markdown-engine.js`，最后载入 `app.js`。
+`Storage` 定义在 `Firefox/storage.js`，`MarkdownEngine` 定义在 `Firefox/markdown-engine.js`，其余模块定义在 `Firefox/app.js`。
+
+### MarkdownEngine
+
+`MarkdownEngine.render(text)` 使用随扩展提供的 marked 和 KaTeX，返回带公式和 `data-line` 标记的 HTML 字符串。
+Node 测试直接加载这个入口，并将结果与主干管理器的 HTML 基线逐字节对照。
 
 ### Storage
 - `db`（Dexie 数据库实例，数据库名称为 `EverythingMD_DB`）
@@ -81,6 +86,9 @@ Module interfaces, working principles, and project context for contributors.
 - `hideBubble()`
 
 ### Manager
+
+打开或编辑笔记时，Manager 调用 `MarkdownEngine.render(text)`，通过 `DOMParser` 将 HTML 放入预览，并负责高亮、图片和滚动同步。
+
 - `init()`
 - `loadDocument(docId)`
 - `renderActiveDoc()`

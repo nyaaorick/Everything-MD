@@ -706,13 +706,8 @@
       border-radius: 4px;
     }
 
-    /* An image alone in its paragraph is a figure, not inline content. Left inline it
-       sits on the text baseline (uneven gap below it) and hugs the left edge whenever
-       it is narrower than the column, so two screenshots land on different axes purely
-       because of their own pixel width. Block + auto margins puts every one on the same
-       axis; margin-block:0 leaves the <p> margin as the single source of vertical space.
-       The class is applied in renderMarkdown: injectSourceLines prepends a .sync-marker
-       span to every paragraph, so no CSS selector can express "alone in its paragraph". */
+    /* 预览引擎会在段落中插入 .sync-marker。Manager 检查段落文本，为纯图片段落中的图片添加此类。
+       使用块级布局和自动外边距居中，垂直间距由段落的外边距提供。 */
     .md-body img.md-block-img {
       display: block;
       margin-inline: auto;
@@ -1215,6 +1210,7 @@
   <script src="lib/7zz.umd.js"></script>
   <script src="lib/dexie.min.js"></script>
   <script src="storage.js"></script>
+  <script src="markdown-engine.js"></script>
   <script src="app.js"></script>
 </body>
 
