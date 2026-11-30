@@ -23,6 +23,10 @@ Module interfaces, working principles, and project context for contributors.
 - **Core Stack**: JavaScript, WebGPU, WebLLM, CodeMirror 6, Cache API (for local model injection).
 - **Design Pattern**: Client-side local execution, zero external CLI/Python dependencies for the browser extension workflow.
 
+## 本地依赖
+
+预览使用 marked 18.3.0 和 KaTeX 0.19.1，存储使用 Dexie 4.4.7。发行来源、文件路径和许可证见 [Firefox/lib/VERSIONS.md](../Firefox/lib/VERSIONS.md)。
+
 ## 模块接口
 
 管理器按 `lib/dexie.min.js`、`storage.js`、`app.js` 的顺序载入脚本。
@@ -43,6 +47,10 @@ Module interfaces, working principles, and project context for contributors.
 `transaction()` 执行回调，事务回滚和并发由浏览器中的 Dexie 负责。
 
 在仓库根目录运行 `node --test`，由 Node.js 默认发现 `test/` 下的测试。
+
+在装有 Firefox 的环境运行 `EM_TEST_FIREFOX=1 node --test test/vendor-upgrade.test.js`，可验证真实 IndexedDB 中的旧数据。
+测试从 Git 历史提取升级前的扩展，在临时 Firefox 配置中写入资料，再原地加载当前版本并核对读取结果。
+如果 Firefox 不在 macOS 默认安装位置或 `PATH` 中，可用 `FIREFOX_BIN` 指定可执行文件。
 
 ### FolderTree
 - `init(onSelectDoc)`
