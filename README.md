@@ -4,7 +4,7 @@
 
 # Everything Markdown
 
-**A local-first, universal Markdown workspace for Firefox — with one-click Google Gemini conversation export.**
+**适用于 Firefox 和 Chrome 的本地优先 Markdown 工作区，支持一键导出 Google Gemini 对话。**
 
 [![Manifest V3](https://img.shields.io/badge/Manifest-V3-blue.svg)](Firefox/manifest.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -58,29 +58,30 @@ annotate, and re-export it. Everything lives in your browser — no account, no 
 - All data is stored in-browser via **Dexie / IndexedDB**. Nothing leaves your machine.
 - `data_collection_permissions: none` — declared zero data collection.
 
-## Install
+## 安装
 
-**From Firefox Add-ons:** _listing pending review_ — for now, install from source or a built package.
-
-### From source (development)
+需要 Node.js、npm 和 `zip`。从仓库根目录运行以下命令，构建脚本会先用 `web-ext lint` 检查 Firefox 源码，再生成两端的安装包。
 
 ```bash
-git clone https://github.com/nyaaorick/Everything-Markdown.git
-cd Everything-Markdown
-
-# Load it live in Firefox
-npm install --global web-ext
-cd Firefox && web-ext run
+./build.sh
 ```
 
-Or load it manually: open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** →
-pick `Firefox/manifest.json`.
+| 浏览器 | 可直接加载的目录 | ZIP 文件 |
+|---|---|---|
+| Firefox | `dist/firefox/` | `Firefox/web-ext-artifacts/everything_markdown-<version>.zip` |
+| Chrome | `dist/chrome/` | `dist/everything_markdown-chrome-<version>.zip` |
 
-### Build a distributable package
+`<version>` 取自 `Firefox/manifest.json`。两个 ZIP 的根目录都包含 `manifest.json`。也可以解压 ZIP，按下方步骤加载解压后的扩展。
 
-```bash
-./build.sh   # runs web-ext lint + build -> Firefox/web-ext-artifacts/
-```
+### Firefox
+
+打开 `about:debugging#/runtime/this-firefox`，点击**临时载入附加组件**，选择 `dist/firefox/manifest.json`。开发时也可以直接选择 `Firefox/manifest.json`，或运行 `cd Firefox && npx web-ext run`。重启 Firefox 后需要重新临时载入。
+
+### Chrome
+
+打开 `chrome://extensions`，启用**开发者模式**，点击**加载已解压的扩展程序**，选择 `dist/chrome/` 目录。加载后，可从 Chrome 工具栏的扩展程序菜单打开 Everything Markdown。
+
+在仓库根目录运行 `node --test` 可验证构建结果。测试需要 `zip` 和 `unzip`，并在临时目录中重新构建两个安装包。
 
 ## Usage
 
@@ -97,7 +98,7 @@ pick `Firefox/manifest.json`.
 | Math        | KaTeX |
 | Storage     | Dexie (IndexedDB) |
 | Archiving   | 7-Zip WASM (`7zz`) |
-| Packaging   | Manifest V3, `web-ext` |
+| 打包        | Manifest V3、`web-ext lint`、`zip` |
 
 ## Project layout
 
@@ -105,7 +106,7 @@ pick `Firefox/manifest.json`.
 Firefox/
   manifest.json         Manifest V3 definition
   _locales/             Localised name + summary (en, zh_CN)
-  icons/icon.svg        Single-file vector app icon
+  icons/                Firefox 的 SVG 图标及其适用于 Chrome 的 PNG 版本
   popup.html/js         Toolbar popup — Gemini capture UI
   content.js            Injected Gemini DOM -> Markdown extractor
   background.js         Downloads / messaging

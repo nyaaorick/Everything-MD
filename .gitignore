@@ -3,6 +3,7 @@ node_modules/
 
 # Build output
 Firefox/web-ext-artifacts/
+/dist/
 *.zip
 *.xpi
 
