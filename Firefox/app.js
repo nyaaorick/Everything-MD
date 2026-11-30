@@ -1816,123 +1816,13 @@ const Manager = (() => {
     Editor.updateLineNumbers();
   }
 
-  // Render Markdown to HTML and process math formulas (Supports KaTeX)
   function renderMarkdown(mdText) {
     if (!dom.mdBody) return;
 
-    // 1. Protect LaTeX syntax formula blocks from being mistakenly modified by marked parser
-    const latexBlocks = [];
-    let processed = mdText;
+    const html = MarkdownEngine.render(mdText);
+    const preview = new DOMParser().parseFromString(html, 'text/html');
+    dom.mdBody.replaceChildren(...preview.body.childNodes);
 
-    // Protect block-level formulas $$ ... $$
-    processed = processed.replace(/\$\$([\s\S]*?)\$\$/g, (match, latex) => {
-      const idx = latexBlocks.length;
-      latexBlocks.push({ type: 'block', latex: latex.trim() });
-      const newlines = (match.match(/\n/g) || []).length;
-      return `%%LATEX_BLOCK_${idx}_NL_${newlines}%%`;
-    });
-
-    // Protect inline formulas $ ... $ (excluding double dollar signs)
-    processed = processed.replace(/(?<!\$)\$(?!\$)(.+?)(?<!\$)\$(?!\$)/g, (match, latex) => {
-      const idx = latexBlocks.length;
-      latexBlocks.push({ type: 'inline', latex: latex.trim() });
-      const newlines = (match.match(/\n/g) || []).length;
-      return `%%LATEX_INLINE_${idx}_NL_${newlines}%%`;
-    });
-
-    // 2. Use marked to parse Markdown into HTML tokens
-    const options = {
-      gfm: true,
-      breaks: false,
-    };
-    const tokens = marked.lexer(processed, options);
-
-    // Count source lines spanned by a raw token/item, including newlines swallowed by LaTeX placeholders
-    function rawLineCount(raw) {
-      const visibleLines = (raw.match(/\n/g) || []).length;
-      const hiddenLines = [...raw.matchAll(/%%LATEX_(?:BLOCK|INLINE)_\d+_NL_(\d+)%%/g)].reduce((sum, m) => sum + parseInt(m[1]), 0);
-      return visibleLines + hiddenLines;
-    }
-
-    // Inject source line markers for scroll synchronization
-    function injectSourceLines(tokensList, startLine) {
-      let line = startLine;
-      for (const token of tokensList) {
-        if (token.type === 'paragraph' || token.type === 'heading' || token.type === 'blockquote') {
-          if (token.tokens) {
-            token.tokens.unshift({
-              type: 'html',
-              raw: '',
-              text: `<span data-line="${line}" class="sync-marker"></span>`
-            });
-          }
-        } else if (token.type === 'list') {
-          let listLine = line;
-          for (const item of token.items) {
-            if (item.tokens) {
-              item.tokens.unshift({
-                type: 'html',
-                raw: '',
-                text: `<span data-line="${listLine}" class="sync-marker"></span>`
-              });
-            }
-            listLine += rawLineCount(item.raw);
-          }
-        }
-
-        line += rawLineCount(token.raw);
-      }
-    }
-
-    injectSourceLines(tokens, 1);
-    const html = marked.parser(tokens, options);
-
-    // 3. Replace KaTeX placeholders with real math HTML snippets
-    let finalHtml = html;
-    latexBlocks.forEach((item, idx) => {
-      let rendered = '';
-      try {
-        rendered = katex.renderToString(item.latex, {
-          displayMode: item.type === 'block',
-          throwOnError: false,
-          output: 'htmlAndMathml',
-        });
-      } catch (e) {
-        rendered = item.type === 'block'
-          ? `<pre><code>$$${item.latex}$$</code></pre>`
-          : `<code>$${item.latex}$</code>`;
-      }
-
-      const placeholderRegexStr = item.type === 'block'
-        ? `%%LATEX_BLOCK_${idx}_NL_\\d+%%`
-        : `%%LATEX_INLINE_${idx}_NL_\\d+%%`;
-
-      // Restore block formula placeholders wrapped in <p> tags
-      finalHtml = finalHtml.replace(
-        new RegExp(`<p>\\s*<span data-line="\\d+" class="sync-marker"><\\/span>\\s*${placeholderRegexStr}\\s*<\\/p>`, 'g'),
-        (match) => {
-          // Extract the injected span so we don't lose the scroll marker
-          const spanMatch = match.match(/<span data-line="\d+" class="sync-marker"><\/span>/);
-          const span = spanMatch ? spanMatch[0] : '';
-          return item.type === 'block' ? `<div class="katex-display">${span}${rendered}</div>` : `${span}${rendered}`;
-        }
-      );
-
-      finalHtml = finalHtml.replace(
-        new RegExp(`<p>\\s*${placeholderRegexStr}\\s*<\\/p>`, 'g'),
-        item.type === 'block' ? `<div class="katex-display">${rendered}</div>` : rendered
-      );
-
-      finalHtml = finalHtml.replace(
-        new RegExp(placeholderRegexStr, 'g'),
-        rendered
-      );
-    });
-
-    const finalDoc = new DOMParser().parseFromString(finalHtml, "text/html");
-    dom.mdBody.replaceChildren(...finalDoc.body.childNodes);
-
-    // 4. Lazy-load local physical assets and attach info for interaction
     const images = dom.mdBody.querySelectorAll('img');
     images.forEach(async (img) => {
       const originalSrc = img.getAttribute('src') || '';

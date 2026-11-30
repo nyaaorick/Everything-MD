@@ -29,8 +29,17 @@ Module interfaces, working principles, and project context for contributors.
 
 ## 模块接口
 
-管理器按 `lib/dexie.min.js`、`storage.js`、`app.js` 的顺序载入脚本。
-`Storage` 定义在 `Firefox/storage.js`，以下其余模块定义在 `Firefox/app.js`。
+管理器先载入本地依赖，再载入 `storage.js`、`markdown-engine.js` 和 `app.js`。
+`Storage` 和 `MarkdownEngine` 各自定义在对应脚本中，其余模块定义在 `Firefox/app.js`。
+
+### MarkdownEngine
+
+`MarkdownEngine.render(text)` 将 Markdown 字符串转为支持 GFM 的 HTML。marked 的行内和块级词法扩展将
+`$…$` 和 `$$…$$` 交给 KaTeX。行内定界符须紧贴公式，结束符后不能紧跟数字。块级公式可以单独占一行，
+也可以用各占一行的 `$$` 包围多行公式。代码和转义的美元符按 Markdown 规则处理。
+
+引擎根据原始 token 的换行数生成 `data-line`，供预览定位。Manager 负责更新 DOM、应用高亮和加载图片。
+`test/markdown-engine.test.js` 通过同一入口使用扩展内的 marked 和 KaTeX，在仓库根目录运行 `node --test`。
 
 ### Storage
 - `db`（Dexie 数据库实例，数据库名称为 `EverythingMD_DB`）
