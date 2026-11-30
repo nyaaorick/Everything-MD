@@ -8,7 +8,7 @@ const MarkdownEngine = (() => {
   const priceAmount = /^(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)/;
   const priceEmphasisEnd = /^[*_~]+(?=\s|$|[\p{Ps}\p{Pi}]+$)/u;
   const priceProse = /^[\s\p{P}\p{Script=Han}]/u;
-  const mathAfterAmount = /^\s*(?:(?:!+\s*)?[+*/=^<>_\\-]|!+$)/;
+  const mathAfterAmount = /^\s*(?:(?:\(.*\)|\[.*\]|\{.*\})\s*)?(?:!+\s*)?(?:[+*/=^<>_\\-]|$)/;
 
   function findInlineMathEnd(src, start) {
     if (src[start] !== '$' || !/[^\s$]/.test(src.charAt(start + 1))) return -1;
@@ -21,8 +21,8 @@ const MarkdownEngine = (() => {
       // 转义字符和完整的 \verb 属于公式，成对的反引号交给 marked。
       if (delimiter === '\\') continue;
       if (delimiter === '`' && !Lexer.rules.inline.gfm.code.test(src.slice(index))) continue;
-      if (delimiter === '$' && !/\s/.test(src[index - 1]) && !/[\d$]/.test(src.charAt(index + 1))) return index;
-      return -1;
+      if (delimiter !== '$' || /\s/.test(src[index - 1]) || src[index + 1] === '$') return -1;
+      return priceAmount.test(src.slice(index + 1)) ? -1 : index;
     }
     return -1;
   }
