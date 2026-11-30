@@ -61,12 +61,39 @@ test('转义示例保留字面美元符，后续公式独立闭合', () => {
   assert.match(formula, /公式<span class="katex">.*<\/span>。<\/p>\n$/);
 });
 
+test('两个公式之间的转义示例保留完整字面文本', () => {
+  const html = MarkdownEngine.render(String.raw`公式$x$ and \$y$ and $z$`);
+
+  assert.deepEqual(texAnnotations(html), ['x', 'z']);
+  assert.match(html, /<\/span> and \$y\$ and <span class="katex">/);
+});
+
 test('公式中的星号保留在强调内，图片替代文本保留公式原文', () => {
   const html = MarkdownEngine.render('*$a*b$* 和 ![图示 $x$](assets/plot.png)');
 
   assert.match(html, /<em><span class="katex">.*<\/span><\/em>/);
   assert.match(html, /<img src="assets\/plot.png" alt="图示 \$x\$">/);
   assert.deepEqual(texAnnotations(html), ['a*b']);
+});
+
+test('图片替代文本中的 verb 保留反引号和美元符', () => {
+  const first = '图示 $\\verb|a`b|$';
+  const second = '图示 $\\verb|a`$b|$';
+  for (const alts of [[first], [second], [first, second]]) {
+    const html = MarkdownEngine.render(alts.map(alt => `![${alt}](assets/plot.png)`).join(' '));
+    const images = alts.map(alt => `<img src="assets/plot.png" alt="${alt}">`).join(' ');
+
+    assert.equal(html, `<p><span data-line="1" class="sync-marker"></span>${images}</p>\n`);
+    assert.deepEqual(texAnnotations(html), []);
+  }
+});
+
+test('图片标签的公式与图片标题、强调和相邻代码各自解析', () => {
+  const alt = '图示 $\\verb|a`*b|$';
+  const html = MarkdownEngine.render(`*![${alt}](assets/plot.png "$title$")* and \`$y$\``);
+
+  assert.equal(html, `<p><span data-line="1" class="sync-marker"></span><em><img src="assets/plot.png" alt="${alt}" title="$title$"></em> and <code>$y$</code></p>\n`);
+  assert.deepEqual(texAnnotations(html), []);
 });
 
 test('KaTeX 的行内 verb 命令保留反引号和美元符', () => {

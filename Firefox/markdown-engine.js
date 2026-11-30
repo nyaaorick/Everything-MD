@@ -3,64 +3,90 @@ const MarkdownEngine = (() => {
   const { Lexer, Marked, Renderer, Tokenizer } = isNode ? require('./lib/marked.min.js') : globalThis.marked;
   const katex = isNode ? require('./lib/katex/katex.min.js') : globalThis.katex;
 
-  const inlineBoundary = /\\[^\n]|`+|\$+|!?\[|</g;
-  const mathBoundary = /\\verb(?:\*|(?=[^*a-zA-Z]))(?<delimiter>[^\n])[^\n]*?\k<delimiter>|\\[^\n]|`+|\$+|!?\[|[<\n]/g;
+  const inlineBoundary = /\\[^\n]|`+|\$+|!?\[|[<\]]/g;
+  const mathBoundary = /\\verb(?:\*|(?=[^*a-zA-Z]))(?<delimiter>[^\n])[^\n]*?\k<delimiter>|\\[^\n]|`+|\$+|!?\[|[<\]\n]/g;
 
-  function markupAt(src, index, tokenizer, links) {
+  function linkAt(src, tokenizer, links) {
+    const token = tokenizer.link(src) || tokenizer.reflink(src, links);
+    if (token?.type === 'link' || token?.type === 'image') return token;
+  }
+
+  function markupAt(src, index, tokenizer, links, labels) {
     const suffix = src.slice(index);
     const rules = tokenizer.rules.inline;
     if (src[index] === '`') return rules.code.exec(suffix)?.[0];
     if (src[index] === '<') return (rules.tag.exec(suffix) || rules.autolink.exec(suffix))?.[0];
-    const token = tokenizer.link(suffix) || tokenizer.reflink(suffix, links);
-    if (token?.type === 'link' || token?.type === 'image') return token.raw;
+    if (labels?.has(index)) return labels.get(index).raw;
+    const label = labels && recoverLinkLabel(suffix, tokenizer, links);
+    if (label) {
+      labels.set(index, label);
+      return label.raw;
+    }
+    return linkAt(suffix, tokenizer, links)?.raw;
   }
 
-  function findInlineMathEnd(src, start, tokenizer, links) {
-    if (src[start + 1] === '$') return -1;
-    mathBoundary.lastIndex = start + 1;
+  function findInlineMathEnd(src, start, scan, readMarkup, inLabel) {
+    if (src[start + 1] === '$') return;
+    scan.lastIndex = start + 1;
+    let escapedStart;
     let boundary;
-    while ((boundary = mathBoundary.exec(src))) {
+    while ((boundary = scan.exec(src))) {
       const [raw] = boundary;
       // 完整的 \verb 和转义字符都属于公式正文。
+      if (raw === '\\$') escapedStart ??= boundary.index + 1;
       if (raw[0] === '\\') continue;
-      if (raw[0] === '$') return raw.length === 1 ? boundary.index : -1;
-      if (raw === '\n') return -1;
-      const markup = markupAt(src, boundary.index, tokenizer, links);
+      if (raw[0] === '$') return raw.length === 1 ? { end: boundary.index, escapedStart } : undefined;
+      if (raw === '\n') return;
+      if (raw === ']') {
+        if (inLabel) return;
+        continue;
+      }
+      const markup = readMarkup(boundary.index);
       if (!markup) continue;
-      if (raw[0] === '`' || /[$\n]/.test(markup)) return -1;
-      mathBoundary.lastIndex = boundary.index + markup.length;
+      if (raw[0] === '`' || /[$\n]/.test(markup)) return;
+      scan.lastIndex = boundary.index + markup.length;
     }
-    return -1;
   }
 
-  function pairInlineMath(src, tokenizer, links) {
+  function pairInlineMath(src, tokenizer, links, { labels, inLabel } = {}) {
     const candidates = [];
-    inlineBoundary.lastIndex = 0;
+    const inlineScan = new RegExp(inlineBoundary);
+    const mathScan = new RegExp(mathBoundary);
+    const readMarkup = index => markupAt(src, index, tokenizer, links, labels);
     let boundary;
-    while ((boundary = inlineBoundary.exec(src))) {
+    while ((boundary = inlineScan.exec(src))) {
       const [raw] = boundary;
       const index = boundary.index;
       const escaped = raw === '\\$';
       if (raw === '$' || escaped) {
         const start = escaped ? index + 1 : index;
-        const end = findInlineMathEnd(src, start, tokenizer, links);
-        if (end !== -1) {
+        const match = findInlineMathEnd(src, start, mathScan, readMarkup, inLabel);
+        if (match) {
+          const { end, escapedStart } = match;
           candidates.push({ start, end, escaped });
-          inlineBoundary.lastIndex = end;
+          // 扫描跨过的转义符也可能开启字面示例，共用同一个结束符。
+          if (!escaped && escapedStart !== undefined) {
+            candidates.push({ start: escapedStart, end, escaped: true });
+          }
+          inlineScan.lastIndex = end;
         }
+      } else if (raw === ']') {
+        if (inLabel) break;
       } else if (raw[0] !== '\\' && raw[0] !== '$') {
-        const markup = markupAt(src, index, tokenizer, links);
-        if (markup) inlineBoundary.lastIndex = index + markup.length;
+        const markup = readMarkup(index);
+        if (markup) inlineScan.lastIndex = index + markup.length;
       }
     }
 
     // 为相邻候选保留尽可能多的完整公式。同样多时先保留左侧，
     // 包括把 \$x$ 的结束符留给字面示例。
-    const plans = Array(candidates.length + 2);
+    const plans = Array(candidates.length + 1);
     for (let index = candidates.length - 1; index >= 0; index--) {
       const candidate = candidates[index];
       const skip = plans[index + 1];
-      const next = candidates[index + 1]?.start === candidate.end ? plans[index + 2] : skip;
+      let after = index + 1;
+      while (candidates[after]?.start <= candidate.end) after++;
+      const next = plans[after];
       const count = (candidate.escaped ? 0 : 1) + (next?.count ?? 0);
       plans[index] = count >= (skip?.count ?? 0) ? { ...candidate, count, next } : skip;
     }
@@ -69,6 +95,49 @@ const MarkdownEngine = (() => {
       if (!pair.escaped) pairs.set(pair.start, pair.end);
     }
     return pairs;
+  }
+
+  function maskInlineMath(src, pairs, labels) {
+    if (!pairs?.size && !labels?.size) return src;
+    const spans = Array.from(pairs, ([start, end]) => [start, `$${'a'.repeat(end - start - 1)}$`]);
+    for (const [start, label] of labels ?? []) {
+      if (label) spans.push([start, label.prefix]);
+    }
+    spans.sort(([left], [right]) => left - right);
+
+    let masked = '';
+    let offset = 0;
+    for (const [start, replacement] of spans) {
+      masked += src.slice(offset, start) + replacement;
+      offset = start + replacement.length;
+    }
+    return masked + src.slice(offset);
+  }
+
+  function recoverLinkLabel(src, tokenizer, links) {
+    const firstBracket = src.indexOf(']');
+    if (firstBracket === -1) return;
+    const hint = src.slice(0, firstBracket);
+    const dollar = hint.indexOf('$');
+    if (dollar === -1 || !(hint.includes('`', dollar) || hint.includes('\\verb', dollar))) return;
+
+    const labelStart = src[0] === '!' ? 2 : 1;
+    const tail = src.slice(labelStart);
+    // 在本标签内配对，避免公式中的反引号与下一张图片里的反引号配成代码跨度。
+    const pairs = pairInlineMath(tail, tokenizer, links, { inLabel: true });
+    const hasMathBacktick = [...pairs].some(([start, end]) => tail.slice(start, end).includes('`'));
+    if (!hasMathBacktick) return;
+    const masked = src.slice(0, labelStart) + maskInlineMath(tail, pairs);
+    const { link, reflink, nolink } = tokenizer.rules.inline;
+    const match = link.exec(masked) || reflink.exec(masked) || nolink.exec(masked);
+    if (!match) return;
+
+    // 只遮罩标签，链接目标、标题和引用名仍由 marked 在原文中识别。
+    const labelEnd = labelStart + match[1].length;
+    const prefix = masked.slice(0, labelEnd);
+    if (prefix === src.slice(0, labelEnd)) return;
+    const token = linkAt(prefix + src.slice(labelEnd), tokenizer, links);
+    if (token) return { raw: src.slice(0, token.raw.length), prefix };
   }
 
   class MarkdownLexer extends Lexer {
@@ -81,13 +150,20 @@ const MarkdownEngine = (() => {
       this.boundaryTokenizer.lexer = { state: {}, inlineTokens: () => [] };
 
       const punctuationOutsideCode = rules.inline.anyPunctuationOutsideCode;
+      const labelRules = Object.fromEntries(['link', 'reflink', 'nolink'].map(name => [
+        name, { exec: src => this.matchLinkLabel(src, rules.inline[name]) }
+      ]));
       this.tokenizer.rules = {
         ...rules,
         inline: {
           ...rules.inline,
+          ...labelRules,
           // 在 marked 扫描反引号前保护公式，避免 \verb 内的反引号与后续代码配对。
           anyPunctuationOutsideCode: {
-            [Symbol.replace]: (src, replace) => this.maskInlineMath(src).replace(punctuationOutsideCode, replace)
+            [Symbol.replace]: (src, replace) => {
+              const { pairs, labels } = this.inlineMath;
+              return maskInlineMath(src, pairs, labels).replace(punctuationOutsideCode, replace);
+            }
           }
         }
       };
@@ -96,8 +172,9 @@ const MarkdownEngine = (() => {
     inlineTokens(src, tokens) {
       // 强调、链接和图片正文递归分词时，各自使用本次调用的原文位置。
       const previous = this.inlineMath;
-      const pairs = src.includes('$') ? pairInlineMath(src, this.boundaryTokenizer, this.tokens.links) : null;
-      this.inlineMath = { length: src.length, pairs };
+      const labels = src.includes('$') ? new Map() : null;
+      const pairs = labels && pairInlineMath(src, this.boundaryTokenizer, this.tokens.links, { labels });
+      this.inlineMath = { length: src.length, pairs, labels };
       try {
         return super.inlineTokens(src, tokens);
       } finally {
@@ -105,15 +182,19 @@ const MarkdownEngine = (() => {
       }
     }
 
-    maskInlineMath(src) {
-      if (!this.inlineMath.pairs?.size) return src;
-      let masked = '';
-      let offset = 0;
-      for (const [start, end] of this.inlineMath.pairs) {
-        masked += src.slice(offset, start) + `$${'a'.repeat(end - start - 1)}$`;
-        offset = end + 1;
+    matchLinkLabel(src, rule) {
+      const { length, labels } = this.inlineMath;
+      const label = labels?.get(length - src.length);
+      if (!label) return rule.exec(src);
+
+      const match = rule.exec(label.prefix + src.slice(label.prefix.length));
+      if (match) {
+        // 分词仍使用原始长度和标签正文，图片替代文本因此保留完整公式。
+        const labelStart = src[0] === '!' ? 2 : 1;
+        match[0] = src.slice(0, match[0].length);
+        match[1] = src.slice(labelStart, labelStart + match[1].length);
       }
-      return masked + src.slice(offset);
+      return match;
     }
   }
 
