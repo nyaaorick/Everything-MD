@@ -14,10 +14,10 @@ test('共享入口保留主干预览的标题、正文、KaTeX 输出和源行�
   const fixtures = join(__dirname, 'fixtures/markdown-engine');
   const note = readFileSync(join(fixtures, 'note.md'), 'utf8').replaceAll('\r\n', '\n');
   // 基线取自主干 Manager 传给 DOMParser 的原始 HTML。
-  const baseline = readFileSync(join(fixtures, 'manager-baseline.html'), 'utf8').replaceAll('\r\n', '\n');
+  const baseline = readFileSync(join(fixtures, 'manager-baseline.html'));
 
   const html = MarkdownEngine.render(note);
-  assert.equal(html, baseline);
+  assert.deepEqual(Buffer.from(html), baseline);
   assert.match(html, /<div class="katex-display"><span data-line="7" class="sync-marker"><\/span>/);
   assert.match(html, /<p><span data-line="12" class="sync-marker"><\/span>公式后的段落。<\/p>/);
 });
@@ -68,6 +68,34 @@ test('两个公式之间的转义示例保留完整字面文本', () => {
   assert.match(html, /<\/span> and \$y\$ and <span class="katex">/);
 });
 
+test('相邻的转义示例各自保留结束符', () => {
+  const html = MarkdownEngine.render(String.raw`转义 \$x$ and \$y$。公式$z$`);
+
+  assert.deepEqual(texAnnotations(html), ['z']);
+  assert.ok(html.startsWith('<p><span data-line="1" class="sync-marker"></span>转义 $x$ and $y$。公式<span class="katex">'), html);
+});
+
+test('GFM 表格保留公式内的竖线和紧随其后的单元格', () => {
+  const html = MarkdownEngine.render([
+    '| 公式 | 说明 |',
+    '| :--- | ---: |',
+    '| $|x|$ | 绝对值 |',
+    String.raw`| $x \| y$ | 并行 |`,
+    '| `$x$` | 代码\\|文本 |',
+    String.raw`| ![图示 $x \| y$](assets/plot.png) | 图片 |`,
+    '',
+    '表格后的段落。'
+  ].join('\n'));
+
+  assert.deepEqual(texAnnotations(html), ['|x|', String.raw`x \| y`]);
+  assert.match(html, /<th align="left">公式<\/th>\n<th align="right">说明<\/th>/);
+  assert.match(html, /<td align="left"><span class="katex">.*<\/span><\/td>\n<td align="right">绝对值<\/td>/);
+  assert.match(html, /<td align="left"><span class="katex">.*<\/span><\/td>\n<td align="right">并行<\/td>/);
+  assert.match(html, /<td align="left"><code>\$x\$<\/code><\/td>\n<td align="right">代码\|文本<\/td>/);
+  assert.match(html, /<td align="left"><img src="assets\/plot.png" alt="图示 \$x \\\| y\$"><\/td>\n<td align="right">图片<\/td>/);
+  assert.match(html, /<p><span data-line="8" class="sync-marker"><\/span>表格后的段落。<\/p>/);
+});
+
 test('公式中的星号保留在强调内，图片替代文本保留公式原文', () => {
   const html = MarkdownEngine.render('*$a*b$* 和 ![图示 $x$](assets/plot.png)');
 
@@ -84,6 +112,20 @@ test('图片替代文本中的 verb 保留反引号和美元符', () => {
     const images = alts.map(alt => `<img src="assets/plot.png" alt="${alt}">`).join(' ');
 
     assert.equal(html, `<p><span data-line="1" class="sync-marker"></span>${images}</p>\n`);
+    assert.deepEqual(texAnnotations(html), []);
+  }
+});
+
+test('图片替代文本保留公式内的反斜杠并解析公式外的转义', () => {
+  const tex = '$\\verb|a`\\]$b|$';
+  for (const [label, alt] of [
+    [`图示 ${tex}`, `图示 ${tex}`],
+    [`图示\\] ${tex} $x\\[y$`, `图示] ${tex} $x\\[y$`],
+    ['图示 [a] $x\\]y$', '图示 [a] $x\\]y$']
+  ]) {
+    const html = MarkdownEngine.render(`![${label}](assets/plot.png)`);
+
+    assert.equal(html, `<p><span data-line="1" class="sync-marker"></span><img src="assets/plot.png" alt="${alt}"></p>\n`);
     assert.deepEqual(texAnnotations(html), []);
   }
 });
