@@ -39,6 +39,7 @@ const MarkdownEngine = (() => {
     if (src[start + 1] === '$') return;
     scan.lastIndex = start + 1;
     let escapedStart;
+    let bracketDepth = 0;
     let boundary;
     while ((boundary = scan.exec(src))) {
       const [raw] = boundary;
@@ -48,13 +49,17 @@ const MarkdownEngine = (() => {
       if (raw[0] === '$') return raw.length === 1 ? { end: boundary.index, escapedStart } : undefined;
       if (raw === '\n') return;
       if (raw === ']') {
-        if (inLabel) return;
+        if (inLabel && bracketDepth === 0) return;
+        if (inLabel) bracketDepth--;
         continue;
       }
       const markup = readMarkup(boundary.index);
-      if (!markup) continue;
-      if (raw[0] === '`' || /[$\n]/.test(markup)) return;
-      scan.lastIndex = boundary.index + markup.length;
+      if (markup) {
+        if (raw[0] === '`' || /[$\n]/.test(markup)) return;
+        scan.lastIndex = boundary.index + markup.length;
+      } else if (inLabel && raw.endsWith('[')) {
+        bracketDepth++;
+      }
     }
   }
 
@@ -63,6 +68,7 @@ const MarkdownEngine = (() => {
     const inlineScan = new RegExp(inlineBoundary);
     const mathScan = new RegExp(mathBoundary);
     const readMarkup = index => markupAt(src, index, tokenizer, links, labels, labelPairs);
+    let labelDepth = inLabel ? 1 : 0;
     let boundary;
     while ((boundary = inlineScan.exec(src))) {
       const [raw] = boundary;
@@ -81,10 +87,12 @@ const MarkdownEngine = (() => {
           inlineScan.lastIndex = end;
         }
       } else if (raw === ']') {
-        if (inLabel) break;
+        if (labelDepth === 1) break;
+        if (labelDepth) labelDepth--;
       } else if (raw[0] !== '\\' && raw[0] !== '$') {
         const markup = readMarkup(index);
         if (markup) inlineScan.lastIndex = index + markup.length;
+        else if (labelDepth && raw.endsWith('[')) labelDepth++;
       }
     }
 
@@ -127,13 +135,12 @@ const MarkdownEngine = (() => {
   }
 
   function recoverLinkLabel(src, tokenizer, links) {
-    const [hint] = /^(?:\\[\s\S]|[^\\\]])*/.exec(src);
-    const dollar = hint.indexOf('$');
-    if (dollar === -1 || !(hint.includes('`', dollar) || hint.includes('\\verb', dollar))) return;
+    const dollar = src.indexOf('$');
+    if (dollar === -1 || src.indexOf('`', dollar + 1) === -1) return;
 
     const labelStart = src[0] === '!' ? 2 : 1;
     const tail = src.slice(labelStart);
-    // 在本标签内配对，避免公式中的反引号与下一张图片里的反引号配成代码跨度。
+    // 跳过转义和完整的公式范围，按方括号层级找到当前标签的边界。
     const pairs = pairInlineMath(tail, tokenizer, links, { inLabel: true });
     const hasMathBacktick = [...pairs].some(([start, end]) => tail.slice(start, end).includes('`'));
     if (!hasMathBacktick) return;

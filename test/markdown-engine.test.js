@@ -116,6 +116,19 @@ test('图片替代文本中的 verb 保留反引号和美元符', () => {
   }
 });
 
+test('图片标签内的成对方括号保留图片、公式原文和尾随代码', () => {
+  for (const alt of [
+    '图示 $\\verb|a`$b|$',
+    '图示 [a] $\\verb|a`$b|$',
+    '图示 [a [b]] $\\verb|a`$b|[c]$'
+  ]) {
+    const html = MarkdownEngine.render(`![${alt}](assets/plot.png) and \`code\``);
+
+    assert.equal(html, `<p><span data-line="1" class="sync-marker"></span><img src="assets/plot.png" alt="${alt}"> and <code>code</code></p>\n`, alt);
+    assert.deepEqual(texAnnotations(html), [], alt);
+  }
+});
+
 test('图片替代文本保留公式内的反斜杠并解析公式外的转义', () => {
   const tex = '$\\verb|a`\\]$b|$';
   for (const [label, alt] of [
