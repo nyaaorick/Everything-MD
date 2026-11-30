@@ -40,14 +40,28 @@ const MarkdownEngine = (() => {
     scan.lastIndex = start + 1;
     let escapedStart;
     let bracketDepth = 0;
+    let codeEnd = 0;
     let boundary;
     while ((boundary = scan.exec(src))) {
       const [raw] = boundary;
       // 完整的 \verb 和转义字符都属于公式正文。
       if (raw === '\\$') escapedStart ??= boundary.index + 1;
       if (raw[0] === '\\') continue;
-      if (raw[0] === '$') return raw.length === 1 ? { end: boundary.index, escapedStart } : undefined;
+      if (raw[0] === '$') {
+        if (raw.length === 1 && boundary.index >= codeEnd) {
+          return { end: boundary.index, escapedStart, crossesCode: codeEnd > 0 };
+        }
+        return;
+      }
       if (raw === '\n') return;
+      if (raw[0] === '`') {
+        // 公式可以包含成对反引号，但结束符不能落在独立代码跨度内。
+        if (boundary.index >= codeEnd) {
+          const code = readMarkup(boundary.index);
+          if (code) codeEnd = boundary.index + code.length;
+        }
+        continue;
+      }
       if (raw === ']') {
         if (inLabel && bracketDepth === 0) return;
         if (inLabel) bracketDepth--;
@@ -55,7 +69,7 @@ const MarkdownEngine = (() => {
       }
       const markup = readMarkup(boundary.index);
       if (markup) {
-        if (raw[0] === '`' || /[$\n]/.test(markup)) return;
+        if (/[$\n]/.test(markup)) return;
         scan.lastIndex = boundary.index + markup.length;
       } else if (inLabel && raw.endsWith('[')) {
         bracketDepth++;
@@ -78,8 +92,8 @@ const MarkdownEngine = (() => {
         const start = escaped ? index + 1 : index;
         const match = findInlineMathEnd(src, start, mathScan, readMarkup, inLabel);
         if (match) {
-          const { end, escapedStart } = match;
-          candidates.push({ start, end, escaped });
+          const { end, escapedStart, crossesCode } = match;
+          candidates.push({ start, end, escaped, crossesCode });
           // 扫描跨过的转义符也可能开启字面示例，共用同一个结束符。
           if (!escaped && escapedStart !== undefined) {
             candidates.push({ start: escapedStart, end, escaped: true });
@@ -107,7 +121,11 @@ const MarkdownEngine = (() => {
       const next = plans[after];
       const count = 1 + (next?.count ?? 0);
       const formulas = (candidate.escaped ? 0 : 1) + (next?.formulas ?? 0);
-      const prefer = !skip || count > skip.count || (count === skip.count && formulas >= skip.formulas);
+      // 共用一个美元符时，保留紧贴定界符的公式和前面的独立代码。
+      const keepCode = candidate.crossesCode && skip?.start === candidate.end
+        && /\s/.test(src[candidate.end - 1]) && /\S/.test(src[skip.start + 1]) && /\S/.test(src[skip.end - 1]);
+      const prefer = !skip || count > skip.count
+        || (count === skip.count && (formulas > skip.formulas || (formulas === skip.formulas && !keepCode)));
       plans[index] = prefer ? { ...candidate, count, formulas, next } : skip;
     }
     const pairs = new Map();
@@ -135,15 +153,14 @@ const MarkdownEngine = (() => {
   }
 
   function recoverLinkLabel(src, tokenizer, links) {
-    const dollar = src.indexOf('$');
-    if (dollar === -1 || src.indexOf('`', dollar + 1) === -1) return;
+    if (!src.includes('$')) return;
 
     const labelStart = src[0] === '!' ? 2 : 1;
     const tail = src.slice(labelStart);
     // 跳过转义和完整的公式范围，按方括号层级找到当前标签的边界。
     const pairs = pairInlineMath(tail, tokenizer, links, { inLabel: true });
-    const hasMathBacktick = [...pairs].some(([start, end]) => tail.slice(start, end).includes('`'));
-    if (!hasMathBacktick) return;
+    const affectsLabel = [...pairs].some(([start, end]) => /[\[\]`]/.test(tail.slice(start, end)));
+    if (!affectsLabel) return;
     const masked = src.slice(0, labelStart) + maskInlineMath(tail, pairs);
     const match = linkLabelMatch(masked, tokenizer.rules.inline);
     if (!match) return;

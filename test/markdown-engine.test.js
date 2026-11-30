@@ -41,6 +41,12 @@ test('行内和围栏代码中的单美元符按字面显示', () => {
   assert.match(html, /<code>\$x\$<\/code><\/p>/);
   assert.match(html, /<pre><code class="language-text">\$x\$\n<\/code><\/pre>/);
   assert.deepEqual(texAnnotations(html), []);
+
+  for (const code of ['$x$', 'code']) {
+    const afterLiteral = MarkdownEngine.render(`字面 $ 和 \`${code}\`，公式 $y$`);
+    assert.ok(afterLiteral.includes(`字面 $ 和 <code>${code}</code>，公式 <span class="katex">`), afterLiteral);
+    assert.deepEqual(texAnnotations(afterLiteral), ['y']);
+  }
 });
 
 test('转义示例保留字面美元符，后续公式独立闭合', () => {
@@ -120,7 +126,8 @@ test('图片标签内的成对方括号保留图片、公式原文和尾随代�
   for (const alt of [
     '图示 $\\verb|a`$b|$',
     '图示 [a] $\\verb|a`$b|$',
-    '图示 [a [b]] $\\verb|a`$b|[c]$'
+    '图示 [a [b]] $\\verb|a`$b|[c]$',
+    '图示 [a] $\\verb|a]$b|$'
   ]) {
     const html = MarkdownEngine.render(`![${alt}](assets/plot.png) and \`code\``);
 
@@ -163,9 +170,13 @@ test('KaTeX 的行内 verb 命令保留反引号和美元符', () => {
   assert.match(adjacent, /<\/span> 和 <span class="katex">.*<\/span>，代码 <code>\$y\$<\/code>。<\/p>\n$/);
 });
 
-for (const code of ['code', '$y$']) {
-  test(`强调仅包含公式，独立代码跨度保留 ${code}`, () => {
-    const tex = '\\verb|a`b|';
+for (const [tex, code] of [
+  ['\\verb|a`b|', 'code'],
+  ['\\verb|a`b|', '$y$'],
+  ['\\text{`x`}', 'code'],
+  ['\\text{`x\\$y`}', '$y$']
+]) {
+  test(`强调仅包含公式 ${tex}，独立代码跨度保留 ${code}`, () => {
     const html = MarkdownEngine.render(`*$${tex}$* and \`${code}\``);
     const math = katex.renderToString(tex, { displayMode: false, throwOnError: false, output: 'htmlAndMathml' });
 
