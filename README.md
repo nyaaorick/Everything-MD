@@ -110,7 +110,8 @@ Firefox/
   content.js            Injected Gemini DOM -> Markdown extractor
   background.js         Downloads / messaging
   manager.html          Full editor + library UI
-  app.js                Manager logic (Storage, FolderTree, Editor, Search, Highlight, Manager modules)
+  storage.js            管理器的 IndexedDB 存储（Storage）
+  app.js                管理器逻辑（FolderTree、Editor、Search、Highlight、Manager）
   lib/                  Vendored dependencies (CodeMirror bundle, Dexie, marked, KaTeX, 7zz WASM)
 docs/DEVELOPMENT.md     Module interfaces and working principles
 docs/STORE_LISTING.md   Copy-paste text for the addons.mozilla.org listing

@@ -23,19 +23,26 @@ Module interfaces, working principles, and project context for contributors.
 - **Core Stack**: JavaScript, WebGPU, WebLLM, CodeMirror 6, Cache API (for local model injection).
 - **Design Pattern**: Client-side local execution, zero external CLI/Python dependencies for the browser extension workflow.
 
-## Project Interfaces (app.js)
+## 模块接口
 
-The project consists of several IIFE modules with the following exposed interfaces:
+管理器按 `lib/dexie.min.js`、`storage.js`、`app.js` 的顺序载入脚本。
+`Storage` 定义在 `Firefox/storage.js`，以下其余模块定义在 `Firefox/app.js`。
 
 ### Storage
-- `db` (Dexie database instance)
+- `db`（Dexie 数据库实例，数据库名称为 `EverythingMD_DB`）
 - `init()`
 - `generateId(prefix)`
 - `getFolders()`, `createFolder(name, parentId)`, `renameFolder(id, newName)`, `deleteFolder(id)`
-- `getDocMeta()`, `getDocContent(id)`, `createDoc(title, content, folderId)`, `updateDocContent(id, content)`, `updateDocMeta(id, data)`, `deleteDoc(id)`, `toggleBookmark(id)`
+- `getDocMeta()`, `getDocContent(id)`, `createDoc(title, content, folderId)`, `updateDocContent(id, content)`, `updateDocMeta(id, changes)`, `deleteDoc(id)`, `toggleBookmark(id)`
 - `getHighlights(docId)`, `addHighlight(docId, highlight)`, `removeHighlight(docId, highlightId)`
-- `searchDocs(keyword)`
-- `saveAsset(filename, blob)`, `getAsset(filename)`
+- `searchDocs(query)`
+- `saveAsset(blobData, filenameOrExt)`, `getAsset(assetPathOrId)`, `isLocalAssetRef(ref)`, `normalizeAssetPath(ref)`
+
+存储测试通过 `test/support/memory-dexie.js` 的 `loadStorage()` 在独立的 Node.js VM 中载入生产脚本。
+可通过返回的 `Storage.db` 写入测试数据，再调用 `Storage.init()`。内存替身只实现测试用到的 Dexie 操作，
+`transaction()` 执行回调，事务回滚和并发由浏览器中的 Dexie 负责。
+
+在仓库根目录运行 `node --test`，由 Node.js 默认发现 `test/` 下的测试。
 
 ### FolderTree
 - `init(onSelectDoc)`
