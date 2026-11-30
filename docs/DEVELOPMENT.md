@@ -37,6 +37,11 @@ Module interfaces, working principles, and project context for contributors.
 `MarkdownEngine.render(text)` 使用随扩展提供的 marked 和 KaTeX，返回带公式和 `data-line` 标记的 HTML 字符串。
 Node 测试直接加载这个入口，并将结果与主干管理器的 HTML 基线逐字节对照。
 
+单美元符公式由 marked 的行内 tokenizer 识别并交给 KaTeX。强调和 tokenizer 共用同一份行内原文位置，
+因此公式内 `\verb` 的反引号和美元符保留在 TeX 注解中，公式外的强调与代码跨度各自成节点。
+行内代码、围栏代码和转义的美元符按字面显示，图片的替代文本保留公式原文。
+双美元符沿用块级公式占位与换行计数，基线中的多行公式和后续段落分别保留 `data-line="7"` 和 `data-line="12"`。
+
 ### Storage
 - `db`（Dexie 数据库实例，数据库名称为 `EverythingMD_DB`）
 - `init()`
