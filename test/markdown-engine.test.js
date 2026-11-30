@@ -38,6 +38,14 @@ test('英文价格留在加粗节点内，括号内保留公式', () => {
   }
 });
 
+test('带货币代码的英文价格保留原文，括号内保留公式', () => {
+  const html = MarkdownEngine.render('It costs $5USD ($x$).');
+
+  assert.deepEqual(texAnnotations(html), ['x']);
+  assert.ok(html.startsWith('<p><span data-line="1" class="sync-marker"></span>It costs $5USD (<span class="katex">'), html);
+  assert.match(html, /<\/span>\)\.<\/p>\n$/);
+});
+
 test('整数价格和省略整数部分的小数价格均按字面显示', () => {
   for (const prose of ['costs $5 and $10', '价格$5、$.50']) {
     const prices = MarkdownEngine.render(prose);
@@ -57,6 +65,13 @@ test('价格和其他公式旁的数字公式仍可渲染', () => {
     assert.deepEqual(texAnnotations(adjacent), [tex, 'x']);
     assert.match(adjacent, /公式<span class="katex">.*<\/span>，以及<span class="katex">.*<\/span><\/p>\n$/);
   }
+});
+
+test('带空格的隐式乘法与右侧公式各自闭合', () => {
+  const html = MarkdownEngine.render('公式$2 x$和$x$');
+
+  assert.deepEqual(texAnnotations(html), ['2 x', 'x']);
+  assert.match(html, /公式<span class="katex">.*<\/span>和<span class="katex">.*<\/span><\/p>\n$/);
 });
 
 test('代码与转义中的单美元符按字面显示', () => {
@@ -89,4 +104,9 @@ test('KaTeX 的行内 verb 命令保留反引号和美元符', () => {
 
   assert.match(html, /公式 <span class="katex">.*<\/span><\/p>/);
   assert.deepEqual(texAnnotations(html), ['\\verb|a`$b|']);
+
+  const adjacent = MarkdownEngine.render('公式 $\\verb|a`$b|$ 和 $x$，代码 `$y$`。');
+
+  assert.deepEqual(texAnnotations(adjacent), ['\\verb|a`$b|', 'x']);
+  assert.match(adjacent, /<\/span> 和 <span class="katex">.*<\/span>，代码 <code>\$y\$<\/code>。<\/p>\n$/);
 });

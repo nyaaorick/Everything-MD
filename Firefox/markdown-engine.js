@@ -3,15 +3,24 @@ const MarkdownEngine = (() => {
   const { Lexer, Marked, Renderer } = isNode ? require('./lib/marked.min.js') : globalThis.marked;
   const katex = isNode ? require('./lib/katex/katex.min.js') : globalThis.katex;
 
-  const inlineMathOpener = /(?<!\$)\$(?!\$)/g;
-  const inlineMathBoundary = /\\verb(?:\*|(?=[^*a-zA-Z]))(?<delimiter>[^\n])[^\n]*?\k<delimiter>|\\[^\n]|`+|[$\n]/g;
-  const priceAmount = /^(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)/;
-  const priceEmphasisEnd = /^[*_~]+(?=\s|$|[\p{Ps}\p{Pi}]+$)/u;
-  const priceProse = /^[\s\p{P}\p{Script=Han}]/u;
-  const mathAfterAmount = /^\s*(?:(?:\(.*\)|\[.*\]|\{.*\})\s*)?(?:!+\s*)?(?:[+*/=^<>_\\-]|$)/;
+  const inlineBoundary = /\\[^\n]|`+|\$+|\[|</g;
+  const inlineMathBoundary = /\\verb(?:\*|(?=[^*a-zA-Z]))(?<delimiter>[^\n])[^\n]*?\k<delimiter>|\\[^\n]|`+|[$\n<]|\[/g;
+  const markedSpan = /\[a*\]/y;
+  const amountStart = /\d|\.\d/y;
 
-  function findInlineMathEnd(src, start) {
-    if (src[start] !== '$' || !/[^\s$]/.test(src.charAt(start + 1))) return -1;
+  function markedSpanEnd(masked, start) {
+    // marked 在强调遮罩中用等长的 [a…] 隐藏链接、图片和 HTML 标签。
+    markedSpan.lastIndex = start;
+    return markedSpan.test(masked) ? markedSpan.lastIndex : start + 1;
+  }
+
+  function startsWithAmount(src, dollar) {
+    amountStart.lastIndex = dollar + 1;
+    return amountStart.test(src);
+  }
+
+  function findInlineMathEnd(src, masked, start) {
+    if (!/[^\s$]/.test(src.charAt(start + 1))) return -1;
 
     inlineMathBoundary.lastIndex = start + 1;
     let boundary;
@@ -20,50 +29,94 @@ const MarkdownEngine = (() => {
       const index = boundary.index;
       // 转义字符和完整的 \verb 属于公式，成对的反引号交给 marked。
       if (delimiter === '\\') continue;
+      if (delimiter === '[' || delimiter === '<') {
+        const spanEnd = markedSpanEnd(masked, index);
+        if (src.slice(index, spanEnd).includes('$')) return -1;
+        continue;
+      }
       if (delimiter === '`' && !Lexer.rules.inline.gfm.code.test(src.slice(index))) continue;
       if (delimiter !== '$' || /\s/.test(src[index - 1]) || src[index + 1] === '$') return -1;
-      return priceAmount.test(src.slice(index + 1)) ? -1 : index;
+      return startsWithAmount(src, index) ? -1 : index;
     }
     return -1;
   }
 
-  function hasPriceContinuation(text) {
-    const amount = priceAmount.exec(text)?.[0];
-    if (!amount) return false;
+  function pairInlineMath(src, masked) {
+    const pairs = new Map();
+    if (!src.includes('$')) return pairs;
 
-    const suffix = text.slice(amount.length);
-    return priceEmphasisEnd.test(suffix) || (priceProse.test(suffix) && !mathAfterAmount.test(suffix));
+    const candidates = [];
+    inlineBoundary.lastIndex = 0;
+    let boundary;
+    while ((boundary = inlineBoundary.exec(src))) {
+      const start = boundary.index;
+      const delimiter = boundary[0][0];
+      if (delimiter === '[' || delimiter === '<') {
+        inlineBoundary.lastIndex = markedSpanEnd(masked, start);
+      } else if (delimiter === '`') {
+        const code = Lexer.rules.inline.gfm.code.exec(src.slice(start));
+        if (code) inlineBoundary.lastIndex = start + code[0].length;
+      }
+      if (boundary[0] !== '$') continue;
+      const end = findInlineMathEnd(src, masked, start);
+      if (end === -1) continue;
+      candidates.push({ start, end });
+      // 找到下一个可用定界符，公式内转义或 \verb 包含的美元符不参与配对。
+      inlineBoundary.lastIndex = end;
+    }
+
+    const plans = Array(candidates.length + 2);
+    for (let index = candidates.length - 1; index >= 0; index--) {
+      const { start, end } = candidates[index];
+      const skip = plans[index + 1];
+      const next = candidates[index + 1]?.start === end ? plans[index + 2] : skip;
+      const count = 1 + (next?.count ?? 0);
+      const skipCount = skip?.count ?? 0;
+      // 优先保留更多互不占用定界符的公式。数量相同时，金额将共用符留给右侧。
+      plans[index] = count > skipCount || (count === skipCount && !startsWithAmount(src, start))
+        ? { start, end, count, next }
+        : skip;
+    }
+
+    for (let pair = plans[0]; pair; pair = pair.next) pairs.set(pair.start, pair.end);
+    return pairs;
   }
 
-  function matchInlineMath(src, start = 0) {
-    const end = findInlineMathEnd(src, start);
-    if (end === -1) return;
+  class MarkdownLexer extends Lexer {
+    constructor(options) {
+      super({ ...options, hooks: { emStrongMask: masked => this.maskInlineMath(masked) } });
+    }
 
-    const text = src.slice(start + 1, end);
-    // 金额后接正文或强调结束符时，将共用的美元符留给后面完整的公式。
-    if (hasPriceContinuation(text) && findInlineMathEnd(src, end) !== -1) return;
+    inlineTokens(src, tokens) {
+      // marked 递归解析强调及链接正文，每次调用各自保存原文和配对结果。
+      const previous = this.inlineMath;
+      this.inlineMath = { src };
+      try {
+        return super.inlineTokens(src, tokens);
+      } finally {
+        this.inlineMath = previous;
+      }
+    }
 
-    return { type: 'inlineMath', raw: src.slice(start, end + 1), text };
+    maskInlineMath(masked) {
+      const { src } = this.inlineMath;
+      const pairs = pairInlineMath(src, masked);
+      this.inlineMath.pairs = pairs;
+
+      // 等长遮罩为外层强调保留原位置，tokenizer 使用同一份配对和原始公式。
+      let result = '';
+      let offset = 0;
+      for (const [start, end] of pairs) {
+        result += masked.slice(offset, start) + `$${'a'.repeat(end - start - 1)}$`;
+        offset = end + 1;
+      }
+      return result + masked.slice(offset);
+    }
   }
 
   const markdown = new Marked({
     gfm: true,
     breaks: false,
-    hooks: {
-      emStrongMask(src) {
-        // 等长遮罩让 marked 配对外层强调定界符，分词时仍使用原始公式。
-        let masked = '';
-        let end = 0;
-        for (const { index } of src.matchAll(inlineMathOpener)) {
-          if (index < end) continue;
-          const token = matchInlineMath(src, index);
-          if (!token) continue;
-          masked += src.slice(end, index) + `$${'a'.repeat(token.text.length)}$`;
-          end = index + token.raw.length;
-        }
-        return masked + src.slice(end);
-      }
-    },
     renderer: {
       image(token) {
         // 让 marked 把替代文本中的公式原文作为普通属性文本转义。
@@ -82,11 +135,14 @@ const MarkdownEngine = (() => {
       start(src) {
         return src.indexOf('$');
       },
-      tokenizer(src, tokens) {
-        const previous = tokens.at(-1);
-        // 即使 marked 拆开连续的美元符，后一个美元符也不能开启行内公式。
-        if (this.lexer.state.inRawBlock || (previous?.type === 'text' && previous.raw.endsWith('$'))) return;
-        return matchInlineMath(src);
+      tokenizer(src) {
+        if (src[0] !== '$' || this.lexer.state.inRawBlock) return;
+        const { src: original, pairs } = this.lexer.inlineMath;
+        const start = original.length - src.length;
+        const end = pairs.get(start);
+        if (end === undefined) return;
+        const length = end - start;
+        return { type: 'inlineMath', raw: src.slice(0, length + 1), text: src.slice(1, length) };
       },
       renderer(token) {
         try {
@@ -108,7 +164,7 @@ const MarkdownEngine = (() => {
       return `%%LATEX_BLOCK_${idx}_NL_${newlines}%%`;
     });
 
-    const tokens = markdown.lexer(processed);
+    const tokens = new MarkdownLexer(markdown.defaults).lex(processed);
 
     // 计算原文中的换行数，包括被公式占位符替换的换行。
     function rawLineCount(raw) {
