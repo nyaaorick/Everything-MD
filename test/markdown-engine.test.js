@@ -56,7 +56,7 @@ test('代码、转义美元符和价格保留为字面文本', () => {
 });
 
 test('跨行行内代码中的块级公式定界符按字面显示', () => {
-  for (const source of ['`a\n$$x$$\nb`', '> `a\n> $$x$$\n> b`', '- `a\n  $$x$$\n  b`']) {
+  for (const source of ['`a\n$$x$$\nb`', '> `a\n> $$x$$\n> b`', '- `a\n  $$x$$\n  b`', '- `a\n$$x$$\nb`']) {
     const html = MarkdownEngine.render(source);
 
     assert.match(html, /<code>a \$\$x\$\$ b<\/code>/);
@@ -133,11 +133,13 @@ test('紧接 GFM 表格的块级公式保留公式和后续段落的源行号', 
 });
 
 test('未闭合的块级公式起始符保留列表内的代码围栏', () => {
-  const html = MarkdownEngine.render(['$$', '', '- ```text', '  $x$', '  $$', '  ```'].join('\n'));
+  for (const [beforeList, listLine] of [['$$\n\n', 3], ['$$\n', 2]]) {
+    const html = MarkdownEngine.render(beforeList + '- ```text\n  $x$\n  $$\n  ```');
 
-  assert.match(html, /<li><span data-line="3" class="sync-marker"><\/span><pre><code class="language-text">\$x\$\n\$\$\n<\/code><\/pre>/);
-  assert.match(html, /<p><span data-line="1" class="sync-marker"><\/span>\$\$<\/p>/);
-  assert.doesNotMatch(html, /class="katex/);
+    assert.ok(html.includes(`<li><span data-line="${listLine}" class="sync-marker"></span><pre><code class="language-text">$x$\n$$\n</code></pre>`));
+    assert.match(html, /<p><span data-line="1" class="sync-marker"><\/span>\$\$<\/p>/);
+    assert.doesNotMatch(html, /class="katex/);
+  }
 });
 
 test('段落后的块级公式保留分隔线和后续段落的源行号', () => {
@@ -166,4 +168,44 @@ test('未闭合的块级公式起始符保留后续 GFM 表格和公式', () => 
   assert.match(html, /<tbody><tr>\n<td>x<\/td>\n<td>kept<\/td>\n<\/tr>\n<\/tbody><\/table>\n<div><span data-line="5" class="sync-marker"><\/span><span class="katex-display">/);
   assert.match(html, /<annotation encoding="application\/x-tex">y<\/annotation>/);
   assert.match(html, /<p><span data-line="9" class="sync-marker"><\/span>next<\/p>/);
+});
+
+test('双美元符之间的单元格分隔符保留表格数据行', () => {
+  for (const [rows, mathLine] of [[['$$x | kept$$'], 4], [['$$', 'x | kept$$'], 5]]) {
+    const html = MarkdownEngine.render(['| A | B |', '| --- | --- |', ...rows, '$$', 'y', '$$', '', 'next'].join('\n'));
+
+    const firstCell = rows.length === 1 ? '$$x' : 'x';
+    assert.ok(html.includes(`<td>${firstCell}</td>\n<td>kept$$</td>`));
+    assert.ok(html.includes(`</table>\n<div><span data-line="${mathLine}" class="sync-marker"></span><span class="katex-display">`));
+    assert.deepEqual([...html.matchAll(/<annotation encoding="application\/x-tex">(.*?)<\/annotation>/g)]
+      .map(match => match[1]), ['y']);
+    assert.ok(html.includes(`<p><span data-line="${mathLine + 4}" class="sync-marker"></span>next</p>`));
+  }
+});
+
+test('表头末尾的双美元符留在表格中', () => {
+  const html = MarkdownEngine.render(['$$', '', 'x | kept$$', '--- | ---', 'a | b', '', 'next'].join('\n'));
+
+  assert.match(html, /^<p><span data-line="1" class="sync-marker"><\/span>\$\$<\/p>\n<table>/);
+  assert.match(html, /<th>x<\/th>\n<th>kept\$\$<\/th>/);
+  assert.match(html, /<td>a<\/td>\n<td>b<\/td>/);
+  assert.match(html, /<\/table>\n<p><span data-line="7" class="sync-marker"><\/span>next<\/p>/);
+  assert.doesNotMatch(html, /class="katex/);
+});
+
+test('列表后的未缩进公式和段落留在列表外', () => {
+  const html = MarkdownEngine.render(['- item', '$$', 'x', '$$', 'next'].join('\n'));
+
+  assert.match(html, /<li><span data-line="1" class="sync-marker"><\/span>item<\/li>\n<\/ul>\n<div><span data-line="2" class="sync-marker"><\/span><span class="katex-display">/);
+  assert.match(html, /<annotation encoding="application\/x-tex">x<\/annotation>/);
+  assert.match(html, /<\/div>\n<p><span data-line="5" class="sync-marker"><\/span>next<\/p>/);
+});
+
+test('块级公式正文保留行首负号', () => {
+  const html = MarkdownEngine.render(['$$', '- x + y', '$$', '', 'next'].join('\n'));
+
+  assert.match(html, /^<div><span data-line="1" class="sync-marker"><\/span><span class="katex-display">/);
+  assert.match(html, /<annotation encoding="application\/x-tex">- x \+ y<\/annotation>/);
+  assert.match(html, /<\/div>\n<p><span data-line="5" class="sync-marker"><\/span>next<\/p>/);
+  assert.doesNotMatch(html, /<ul>/);
 });

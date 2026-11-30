@@ -9,7 +9,7 @@ const MarkdownEngine = (() => {
   const blockMathOpener = /^ {0,3}\$\$(?!\$)/;
   const blockMathStarts = /(?:^|(?<=\n)) {0,3}\$\$(?!\$)/g;
   const blockMathDelimiter = /\\verb(?:\*|(?=[^*a-zA-Z]))(?<delimiter>[^\n])[^\n]*?\k<delimiter>|\\[^\n]|(?<close>\$\$[ \t]*$)|\${2,}/g;
-  const tableCellSeparator = /^(?:\\[^\n]|[^\\|\n])*\|/;
+  const tableCellSeparator = /^(?:\\[^\n]|[^\\|\n])*\|/m;
   const blockSources = new WeakMap();
 
   function codeSpanAt(src, index) {
@@ -66,12 +66,56 @@ const MarkdownEngine = (() => {
     if (header && rules.other.tableDelimiter.test(header[2])) return header;
   }
 
+  function readMarkdownList(src, previous) {
+    const lexer = new Lexer({ gfm: true });
+    lexer.state.lastToken = previous;
+    return lexer.tokenizer.list(src);
+  }
+
+  function canInterruptAtLine(tokens, line) {
+    for (const token of tokens) {
+      const breaks = rawLineCount(token.raw);
+      if (line > breaks || (line === breaks && token.raw.endsWith('\n'))) {
+        line -= breaks;
+        continue;
+      }
+      if (token.type === 'list') return canInterruptAtLine(token.items, line);
+      if (token.type === 'list_item' || token.type === 'blockquote') return canInterruptAtLine(token.tokens, line);
+      if (token.type === 'code' || token.type === 'html') return false;
+
+      const lines = token.raw.split('\n');
+      if (token.type === 'table') return line >= 2 && !tableCellSeparator.test(lines[line]);
+      const offset = lines.slice(0, line).reduce((length, text) => length + text.length + 1, 0);
+      for (const span of codeSpans(token.raw)) {
+        if (span.start >= offset) break;
+        if (span.end > offset) return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function isLazyListLine(list, offset) {
+    for (const item of list.items) {
+      if (offset < item.raw.length) {
+        const line = rawLineCount(item.raw.slice(0, offset));
+        // marked 保留惰性续行的缩进，去掉列表项正常续行的缩进。
+        return line > 0 && item.raw.split('\n')[line] === item.text.split('\n')[line] &&
+          canInterruptAtLine(item.tokens, line);
+      }
+      offset -= item.raw.length;
+    }
+    return false;
+  }
+
   function tokenizeBlockMath(src, rules) {
     const opening = blockMathOpener.exec(src);
     if (!opening) return;
     const start = opening[0].length;
     const { block, other } = rules;
     let afterBlank = false;
+    let list;
+    let listStart;
 
     for (let offset = start; offset < src.length;) {
       const newline = src.indexOf('\n', offset);
@@ -79,22 +123,31 @@ const MarkdownEngine = (() => {
       const line = src.slice(offset, end);
       // 按 marked 的规则保留下一块的起点，包括空行之后的缩进代码。
       if (offset !== start) {
-        if (block.list.test(line) || block.blockquote.test(line) || block.fences.test(line) ||
+        if (block.blockquote.test(line) || block.fences.test(line) ||
             block.hr.test(line) || block.heading.test(line) || other.htmlBeginRegex(4).test(line)) return;
         if (afterBlank && (block.code.test(line) || block.html.test(line))) return;
+        if (block.list.test(line) && (!list || offset >= listStart + list.raw.length)) {
+          if (afterBlank || block.fences.test(line.replace(other.nestedContainerMarkers, ''))) return;
+          // 行首的负号可以属于公式正文，列表项实际包含的结束符仍归列表。
+          list = readMarkdownList(src.slice(offset));
+          listStart = offset;
+        }
+      }
+
+      if (newline !== -1) {
+        const header = matchTableHeader(src.slice(offset === start ? 0 : offset), rules);
+        // 先校验表头和列数，表头末尾的双美元符属于表格。
+        if (header && new Lexer({ gfm: true }).tokenizer.table(header[0])) return;
       }
 
       for (const delimiter of line.matchAll(blockMathDelimiter)) {
         if (delimiter[0][0] === '\\') continue;
         // 首个未转义的双美元符如果后面还有内容，当前公式不能继续向后找结束符。
         if (!delimiter.groups.close) return;
+        if (list && offset > listStart && offset < listStart + list.raw.length &&
+            !isLazyListLine(list, offset - listStart)) return;
         const text = src.slice(start, offset + delimiter.index).trim();
         return text ? { type: 'blockMath', raw: src.slice(0, end), text } : undefined;
-      }
-      if (offset !== start && newline !== -1) {
-        const header = matchTableHeader(src.slice(offset), rules);
-        // 用独立的 lexer 校验列数，避免将预读的表头加入当前的行内解析队列。
-        if (header && new Lexer({ gfm: true }).tokenizer.table(header[0])) return;
       }
       afterBlank = offset !== start && other.blankLine.test(line);
       offset = end + 1;
@@ -145,6 +198,18 @@ const MarkdownEngine = (() => {
       }
     },
     tokenizer: {
+      list(src) {
+        if (!this.rules.block.list.test(src) || src.search(blockMathStarts) === -1) return false;
+        const list = readMarkdownList(src, this.lexer.state.lastToken);
+        if (!list) return false;
+
+        for (const { index } of list.raw.matchAll(blockMathStarts)) {
+          if (isLazyListLine(list, index) && tokenizeBlockMath(src.slice(index), this.rules)) {
+            return Tokenizer.prototype.list.call(this, src.slice(0, index));
+          }
+        }
+        return false;
+      },
       lheading(src) {
         if (!src.includes('$$')) return false;
         const heading = this.rules.block.lheading.exec(src);
@@ -161,10 +226,9 @@ const MarkdownEngine = (() => {
         for (const { index } of rows.matchAll(blockMathStarts)) {
           const start = header[0].length + index;
           const token = tokenizeBlockMath(src.slice(start), this.rules);
-          if (!token) continue;
-          // 跨行公式的起始行含有单元格分隔符时，保留该数据行。
-          if (token.raw.includes('\n') && tableCellSeparator.test(rows.slice(index))) continue;
-          return Tokenizer.prototype.table.call(this, src.slice(0, start));
+          if (token && !tableCellSeparator.test(rows.slice(index, index + token.raw.length))) {
+            return Tokenizer.prototype.table.call(this, src.slice(0, start));
+          }
         }
         return false;
       }
