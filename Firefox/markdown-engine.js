@@ -6,7 +6,7 @@ const MarkdownEngine = (() => {
   const inlineBoundary = /\\[^\n]|`+|\$+|\[|</g;
   const inlineMathBoundary = /\\verb(?:\*|(?=[^*a-zA-Z]))(?<delimiter>[^\n])[^\n]*?\k<delimiter>|\\[^\n]|`+|[$\n<]|\[/g;
   const markedSpan = /\[a*\]/y;
-  const amountStart = /\d|\.\d/y;
+  const amountStart = /[^\S\n]*[+-]?(?:\d|\.\d)/y;
 
   function markedSpanEnd(masked, start) {
     // marked 在强调遮罩中用等长的 [a…] 隐藏链接、图片和 HTML 标签。
@@ -36,7 +36,9 @@ const MarkdownEngine = (() => {
       }
       if (delimiter === '`' && !Lexer.rules.inline.gfm.code.test(src.slice(index))) continue;
       if (delimiter !== '$' || /\s/.test(src[index - 1]) || src[index + 1] === '$') return -1;
-      return startsWithAmount(src, index) ? -1 : index;
+      // 金额前的空格产生歧义时，只在左侧也以金额开头的情况下保留右侧的起始符。
+      if (startsWithAmount(src, index) && (!/\s/.test(src[index + 1]) || startsWithAmount(src, start))) return -1;
+      return index;
     }
     return -1;
   }
@@ -57,28 +59,32 @@ const MarkdownEngine = (() => {
         const code = Lexer.rules.inline.gfm.code.exec(src.slice(start));
         if (code) inlineBoundary.lastIndex = start + code[0].length;
       }
-      if (boundary[0] !== '$') continue;
-      const end = findInlineMathEnd(src, masked, start);
+      const escaped = boundary[0] === '\\$';
+      if (boundary[0] !== '$' && !escaped) continue;
+      const dollar = escaped ? start + 1 : start;
+      const end = findInlineMathEnd(src, masked, dollar);
       if (end === -1) continue;
-      candidates.push({ start, end });
+      candidates.push({ start: dollar, end, escaped });
       // 找到下一个可用定界符，公式内转义或 \verb 包含的美元符不参与配对。
       inlineBoundary.lastIndex = end;
     }
 
     const plans = Array(candidates.length + 2);
     for (let index = candidates.length - 1; index >= 0; index--) {
-      const { start, end } = candidates[index];
+      const { start, end, escaped } = candidates[index];
       const skip = plans[index + 1];
       const next = candidates[index + 1]?.start === end ? plans[index + 2] : skip;
-      const count = 1 + (next?.count ?? 0);
+      const count = (escaped ? 0 : 1) + (next?.count ?? 0);
       const skipCount = skip?.count ?? 0;
-      // 优先保留更多互不占用定界符的公式。数量相同时，金额将共用符留给右侧。
-      plans[index] = count > skipCount || (count === skipCount && !startsWithAmount(src, start))
-        ? { start, end, count, next }
+      // 优先保留更多各自闭合的公式。数量相同时，转义示例保留字面结束符，金额将共用符留给右侧。
+      plans[index] = count > skipCount || (count === skipCount && (escaped || !startsWithAmount(src, start)))
+        ? { start, end, escaped, count, next }
         : skip;
     }
 
-    for (let pair = plans[0]; pair; pair = pair.next) pairs.set(pair.start, pair.end);
+    for (let pair = plans[0]; pair; pair = pair.next) {
+      if (!pair.escaped) pairs.set(pair.start, pair.end);
+    }
     return pairs;
   }
 
