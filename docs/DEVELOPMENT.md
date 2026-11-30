@@ -35,7 +35,13 @@ Module interfaces, working principles, and project context for contributors.
 ### MarkdownEngine
 
 `MarkdownEngine.render(text)` 使用随扩展提供的 marked 和 KaTeX，返回带公式和 `data-line` 标记的 HTML 字符串。
-Node 测试直接加载这个入口，并将结果与主干管理器的 HTML 基线逐字节对照。
+marked 的行内 tokenizer 在同一行配对 `$…$`。定界符须紧邻公式正文，结束符后不能紧跟数字。
+金额后接正文或强调结束符时，如果候选结束符也能开启后面完整的公式，就将它留给后面的公式。
+例如 `价格$5，公式$x$` 保留 `$5`，`$2+2$` 仍由 KaTeX 渲染。
+代码和转义美元符按 Markdown 处理，图片替代文本保留公式原文。
+
+双美元符 `$$…$$` 继续使用占位符，源行号计入占位符替换掉的换行。
+Node 测试直接加载这个入口，对照 P16 的预览 HTML 基线，并检查行内公式的结构和 KaTeX 的 TeX 注解。
 
 ### Storage
 - `db`（Dexie 数据库实例，数据库名称为 `EverythingMD_DB`）
