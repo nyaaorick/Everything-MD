@@ -8,7 +8,8 @@ const MarkdownEngine = (() => {
   const priceBeforeOpener = /^(?:\d|\.\d).*[\p{Ps}\p{Pi}\p{Pd}*_~]$/u;
   const blockMathOpener = /^ {0,3}\$\$(?!\$)/;
   const blockMathStarts = /(?:^|(?<=\n)) {0,3}\$\$(?!\$)/g;
-  const blockMathBoundary = /\\[^\n]|(\$\$[ \t]*(?=\n|$))|((?<=\n) {0,3}(?:\$\$(?!\$|[ \t]*(?=\n|$))|`{3,}(?=[^`\n]*(?:\n|$))|~{3,}))|\$+/g;
+  const blockMathDelimiter = /\\verb(?:\*|(?=[^*a-zA-Z]))(?<delimiter>[^\n])[^\n]*?\k<delimiter>|\\[^\n]|(?<close>\$\$[ \t]*$)|\${2,}/g;
+  const tableCellSeparator = /^(?:\\[^\n]|[^\\|\n])*\|/;
   const blockSources = new WeakMap();
 
   function codeSpanAt(src, index) {
@@ -60,19 +61,54 @@ const MarkdownEngine = (() => {
     return readInlineMath(src, end - 1) ? undefined : token;
   }
 
-  function tokenizeBlockMath(src) {
+  function matchTableHeader(src, rules) {
+    const header = rules.other.tableHeader.exec(src);
+    if (header && rules.other.tableDelimiter.test(header[2])) return header;
+  }
+
+  function tokenizeBlockMath(src, rules) {
     const opening = blockMathOpener.exec(src);
     if (!opening) return;
     const start = opening[0].length;
-    blockMathBoundary.lastIndex = start;
-    let boundary;
-    while ((boundary = blockMathBoundary.exec(src))) {
-      // 未闭合的公式遇到下一段公式或代码围栏时结束查找。
-      if (boundary[2]) return;
-      if (!boundary[1]) continue;
-      const text = src.slice(start, boundary.index).trim();
-      if (text) return { type: 'blockMath', raw: src.slice(0, blockMathBoundary.lastIndex), text };
-      return;
+    const { block, other } = rules;
+    let afterBlank = false;
+
+    for (let offset = start; offset < src.length;) {
+      const newline = src.indexOf('\n', offset);
+      const end = newline === -1 ? src.length : newline;
+      const line = src.slice(offset, end);
+      // 按 marked 的规则保留下一块的起点，包括空行之后的缩进代码。
+      if (offset !== start) {
+        if (block.list.test(line) || block.blockquote.test(line) || block.fences.test(line) ||
+            block.hr.test(line) || block.heading.test(line) || other.htmlBeginRegex(4).test(line)) return;
+        if (afterBlank && (block.code.test(line) || block.html.test(line))) return;
+      }
+
+      for (const delimiter of line.matchAll(blockMathDelimiter)) {
+        if (delimiter[0][0] === '\\') continue;
+        // 首个未转义的双美元符如果后面还有内容，当前公式不能继续向后找结束符。
+        if (!delimiter.groups.close) return;
+        const text = src.slice(start, offset + delimiter.index).trim();
+        return text ? { type: 'blockMath', raw: src.slice(0, end), text } : undefined;
+      }
+      if (offset !== start && newline !== -1) {
+        const header = matchTableHeader(src.slice(offset), rules);
+        // 用独立的 lexer 校验列数，避免将预读的表头加入当前的行内解析队列。
+        if (header && new Lexer({ gfm: true }).tokenizer.table(header[0])) return;
+      }
+      afterBlank = offset !== start && other.blankLine.test(line);
+      offset = end + 1;
+    }
+  }
+
+  function findBlockMathInProse(src, prose, rules) {
+    const spans = codeSpans(prose);
+    let span = spans.next().value;
+    for (const { index } of prose.matchAll(blockMathStarts)) {
+      if (index === 0) continue;
+      while (span && span.end <= index) span = spans.next().value;
+      if (span && span.start <= index) continue;
+      if (tokenizeBlockMath(src.slice(index), rules)) return index;
     }
   }
 
@@ -109,18 +145,26 @@ const MarkdownEngine = (() => {
       }
     },
     tokenizer: {
+      lheading(src) {
+        if (!src.includes('$$')) return false;
+        const heading = this.rules.block.lheading.exec(src);
+        if (heading && findBlockMathInProse(src, heading[1], this.rules) !== undefined) return;
+        return false;
+      },
       table(src) {
-        const header = this.rules.other.tableHeader.exec(src);
-        if (!header || !this.rules.other.tableDelimiter.test(header[2])) return false;
+        const header = matchTableHeader(src, this.rules);
+        if (!header) return false;
         const rows = this.rules.block.table.exec(src)?.[3];
         if (!rows) return false;
 
         // 只在 marked 会读取的表格行中查找公式起点，再由 marked 解析截短的表格。
         for (const { index } of rows.matchAll(blockMathStarts)) {
           const start = header[0].length + index;
-          if (tokenizeBlockMath(src.slice(start))) {
-            return Tokenizer.prototype.table.call(this, src.slice(0, start));
-          }
+          const token = tokenizeBlockMath(src.slice(start), this.rules);
+          if (!token) continue;
+          // 跨行公式的起始行含有单元格分隔符时，保留该数据行。
+          if (token.raw.includes('\n') && tableCellSeparator.test(rows.slice(index))) continue;
+          return Tokenizer.prototype.table.call(this, src.slice(0, start));
         }
         return false;
       }
@@ -160,26 +204,22 @@ const MarkdownEngine = (() => {
         start(src) {
           if (!this.lexer.state.top || !src.includes('$$')) return;
           const source = blockSources.get(this.lexer);
-          const paragraph = this.lexer.tokenizer.rules.block.paragraph.exec(source)?.[0];
+          const { rules } = this.lexer.tokenizer;
+          const paragraph = rules.block.paragraph.exec(source)?.[0];
           if (!paragraph) return;
-          const spans = codeSpans(paragraph);
-          let span = spans.next().value;
-          for (const { index } of paragraph.matchAll(blockMathStarts)) {
-            if (index === 0) continue;
-            while (span && span.end <= index) span = spans.next().value;
-            if (span && span.start <= index) continue;
-            if (tokenizeBlockMath(source.slice(index))) return index - 1;
-          }
+          const index = findBlockMathInProse(source, paragraph, rules);
+          if (index !== undefined) return index - 1;
         },
         tokenizer(src, tokens) {
           // marked 传给 start 的字符串省去了首字符，保留完整输入才能识别段首反引号。
           blockSources.set(this.lexer, src);
-          const token = tokenizeBlockMath(src);
+          const { rules } = this.lexer.tokenizer;
+          const token = tokenizeBlockMath(src, rules);
           const previous = tokens.at(-1);
           if (token && previous?.type === 'text' && previous.text.includes('`')) {
             // 列表项的文本逐行合并，块级扩展在合并前会遇到代码跨度中的公式。
             const prefix = previous.text + '\n';
-            const paragraph = this.lexer.tokenizer.rules.block.paragraph.exec(prefix + src)?.[0] ?? '';
+            const paragraph = rules.block.paragraph.exec(prefix + src)?.[0] ?? '';
             for (const { start, end } of codeSpans(paragraph)) {
               if (start >= prefix.length) break;
               if (end > prefix.length) return;

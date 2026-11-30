@@ -131,3 +131,39 @@ test('紧接 GFM 表格的块级公式保留公式和后续段落的源行号', 
   assert.match(html, /<annotation encoding="application\/x-tex">x<\/annotation>/);
   assert.match(html, /<p><span data-line="7" class="sync-marker"><\/span>next<\/p>/);
 });
+
+test('未闭合的块级公式起始符保留列表内的代码围栏', () => {
+  const html = MarkdownEngine.render(['$$', '', '- ```text', '  $x$', '  $$', '  ```'].join('\n'));
+
+  assert.match(html, /<li><span data-line="3" class="sync-marker"><\/span><pre><code class="language-text">\$x\$\n\$\$\n<\/code><\/pre>/);
+  assert.match(html, /<p><span data-line="1" class="sync-marker"><\/span>\$\$<\/p>/);
+  assert.doesNotMatch(html, /class="katex/);
+});
+
+test('段落后的块级公式保留分隔线和后续段落的源行号', () => {
+  const html = MarkdownEngine.render(['前文', '$$', 'x', '$$', '---', '后文'].join('\n'));
+
+  assert.match(html, /^<p><span data-line="1" class="sync-marker"><\/span>前文<\/p>\n<div><span data-line="2" class="sync-marker"><\/span><span class="katex-display">/);
+  assert.match(html, /<annotation encoding="application\/x-tex">x<\/annotation>/);
+  assert.match(html, /<\/div>\n<hr>\n<p><span data-line="6" class="sync-marker"><\/span>后文<\/p>/);
+});
+
+test('以双美元符开头的表格数据行保留单元格和后续块级公式', () => {
+  for (const firstCell of ['$$x$$', '$$x']) {
+    const html = MarkdownEngine.render(['| A | B |', '| --- | --- |', `${firstCell} | kept`, '$$', 'y', '$$', '', 'next'].join('\n'));
+
+    assert.ok(html.includes(`<tbody><tr>\n<td>${firstCell}</td>\n<td>kept</td>\n</tr>\n</tbody></table>\n`));
+    assert.match(html, /<\/table>\n<div><span data-line="4" class="sync-marker"><\/span><span class="katex-display">/);
+    assert.match(html, /<annotation encoding="application\/x-tex">y<\/annotation>/);
+    assert.match(html, /<p><span data-line="8" class="sync-marker"><\/span>next<\/p>/);
+  }
+});
+
+test('未闭合的块级公式起始符保留后续 GFM 表格和公式', () => {
+  const html = MarkdownEngine.render(['$$', '| A | B |', '| --- | --- |', '| x | kept |', '$$', 'y', '$$', '', 'next'].join('\n'));
+
+  assert.match(html, /<p><span data-line="1" class="sync-marker"><\/span>\$\$<\/p>\n<table>/);
+  assert.match(html, /<tbody><tr>\n<td>x<\/td>\n<td>kept<\/td>\n<\/tr>\n<\/tbody><\/table>\n<div><span data-line="5" class="sync-marker"><\/span><span class="katex-display">/);
+  assert.match(html, /<annotation encoding="application\/x-tex">y<\/annotation>/);
+  assert.match(html, /<p><span data-line="9" class="sync-marker"><\/span>next<\/p>/);
+});
