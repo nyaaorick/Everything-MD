@@ -19,17 +19,23 @@ test('共享入口保留主干预览的标题、正文、KaTeX 输出和源行�
 });
 
 test('中文价格正文紧邻公式时保留价格且没有多余的美元符', () => {
-  const html = MarkdownEngine.render('价格$5，公式$x$');
+  for (const prose of ['价格$5，公式', '价格$5起，公式']) {
+    const html = MarkdownEngine.render(`${prose}$x$`);
 
-  assert.deepEqual(texAnnotations(html), ['x']);
-  assert.match(html, /^<p><span data-line="1" class="sync-marker"><\/span>价格\$5，公式<span class="katex">.*<\/span><\/p>\n$/);
+    assert.deepEqual(texAnnotations(html), ['x']);
+    assert.ok(html.startsWith(`<p><span data-line="1" class="sync-marker"></span>${prose}<span class="katex">`), html);
+    assert.match(html, /<\/span><\/p>\n$/);
+  }
 });
 
 test('英文价格留在加粗节点内，括号内保留公式', () => {
-  const html = MarkdownEngine.render('It **costs $5** ($x$).');
+  for (const gap of [' ', '']) {
+    const html = MarkdownEngine.render(`It **costs $5**${gap}($x$).`);
 
-  assert.match(html, /It <strong>costs \$5<\/strong> \(<span class="katex">.*<\/span>\)\.<\/p>/);
-  assert.deepEqual(texAnnotations(html), ['x']);
+    assert.deepEqual(texAnnotations(html), ['x']);
+    assert.ok(html.includes(`It <strong>costs $5</strong>${gap}(<span class="katex">`), html);
+    assert.match(html, /<\/span>\)\.<\/p>\n$/);
+  }
 });
 
 test('多笔价格保留为普通文本，数字开头的公式仍可渲染', () => {
@@ -41,8 +47,11 @@ test('多笔价格保留为普通文本，数字开头的公式仍可渲染', ()
   assert.match(html, /costs \$5 and \$10, formula <span class="katex">.*<\/span>\.<\/p>/);
   assert.deepEqual(texAnnotations(html), ['2+2']);
 
-  const adjacent = MarkdownEngine.render('公式$2 * 2$，以及$x$');
-  assert.deepEqual(texAnnotations(adjacent), ['2 * 2', 'x']);
+  for (const tex of ['2 * 2', '2!']) {
+    const adjacent = MarkdownEngine.render(`公式$${tex}$，以及$x$`);
+    assert.deepEqual(texAnnotations(adjacent), [tex, 'x']);
+    assert.match(adjacent, /公式<span class="katex">.*<\/span>，以及<span class="katex">.*<\/span><\/p>\n$/);
+  }
 });
 
 test('代码与转义中的单美元符按字面显示', () => {

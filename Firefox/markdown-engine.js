@@ -6,7 +6,9 @@ const MarkdownEngine = (() => {
   const inlineMathOpener = /(?<!\$)\$(?!\$)/g;
   const inlineMathBoundary = /\\verb(?:\*|(?=[^*a-zA-Z]))(?<delimiter>[^\n])[^\n]*?\k<delimiter>|\\[^\n]|`+|[$\n]/g;
   const priceAmount = /^(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)/;
-  const priceContinuation = /^(?:[*_~]+(?=\s|$)|(?!\s*[+*/=^<>_\\-])[\s\p{P}])/u;
+  const priceEmphasisEnd = /^[*_~]+(?=\s|$|[\p{Ps}\p{Pi}]+$)/u;
+  const priceProse = /^[\s\p{P}\p{Script=Han}]/u;
+  const mathAfterAmount = /^\s*(?:(?:!+\s*)?[+*/=^<>_\\-]|!+$)/;
 
   function findInlineMathEnd(src, start) {
     if (src[start] !== '$' || !/[^\s$]/.test(src.charAt(start + 1))) return -1;
@@ -25,14 +27,21 @@ const MarkdownEngine = (() => {
     return -1;
   }
 
+  function hasPriceContinuation(text) {
+    const amount = priceAmount.exec(text)?.[0];
+    if (!amount) return false;
+
+    const suffix = text.slice(amount.length);
+    return priceEmphasisEnd.test(suffix) || (priceProse.test(suffix) && !mathAfterAmount.test(suffix));
+  }
+
   function matchInlineMath(src, start = 0) {
     const end = findInlineMathEnd(src, start);
     if (end === -1) return;
 
     const text = src.slice(start + 1, end);
-    const amount = priceAmount.exec(text)?.[0];
     // 金额后接正文或强调结束符时，将共用的美元符留给后面完整的公式。
-    if (amount && priceContinuation.test(text.slice(amount.length)) && findInlineMathEnd(src, end) !== -1) return;
+    if (hasPriceContinuation(text) && findInlineMathEnd(src, end) !== -1) return;
 
     return { type: 'inlineMath', raw: src.slice(start, end + 1), text };
   }
